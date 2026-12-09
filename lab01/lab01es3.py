@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 
 
+# uso i file nella stessa cartella dello script
 CARTELLA = Path(__file__).resolve().parent
 
 CERTIFICATO = CARTELLA / "server.crt"
@@ -25,6 +26,7 @@ sessioni = {}
 blocco = threading.Lock()
 
 
+# creo la chiave e un certificato autofirmato per il server
 def genera_certificato():
     chiave = rsa.generate_private_key(
         public_exponent=65537,
@@ -80,6 +82,7 @@ def genera_certificato():
     )
 
 
+# preparo le risposte usate da entrambi i server
 class GestoreBase(BaseHTTPRequestHandler):
 
     def rispondi(self, codice, corpo=b"", tipo=None, cookie=None):
@@ -125,6 +128,7 @@ class GestoreHTTPS(GestoreBase):
             self.rispondi(200)
             return
 
+        # cerco la sessione usando il cookie ricevuto
         if percorso == "/me":
             cookie = SimpleCookie()
 
@@ -152,6 +156,7 @@ class GestoreHTTPS(GestoreBase):
 
         self.rispondi(404)
 
+    # controllo i dati ricevuti per il login
     def do_POST(self):
         if self.percorso() != "/login":
             self.rispondi(404)
@@ -192,11 +197,13 @@ class GestoreHTTPS(GestoreBase):
             self.rispondi(400)
             return
 
+        # creo un token casuale e lo associo al nome utente
         token = secrets.token_urlsafe(32)
 
         with blocco:
             sessioni[token] = utente
 
+        # imposto il cookie della sessione con le opzioni di sicurezza
         cookie = (
             f"session={token}; Path=/; "
             "Secure; HttpOnly; SameSite=Lax"
@@ -216,6 +223,7 @@ class GestoreMTLS(GestoreBase):
             self.rispondi(404)
             return
 
+        # leggo il nome del client dal suo certificato
         certificato_client = self.connection.getpeercert()
         nome_client = None
 
@@ -239,6 +247,7 @@ class GestoreMTLS(GestoreBase):
         )
 
 
+# proteggo con tls le connessioni ricevute dal server
 class ServerTLS(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -262,6 +271,7 @@ class ServerTLS(ThreadingHTTPServer):
             raise
 
 
+# imposto tls e carico il certificato del server
 def crea_contesto(mtls=False):
     contesto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     contesto.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -271,6 +281,7 @@ def crea_contesto(mtls=False):
         keyfile=str(CHIAVE)
     )
 
+    # con mtls richiedo e verifico anche il certificato del client
     if mtls:
         contesto.load_verify_locations(cafile=str(CA_CORSO))
         contesto.verify_mode = ssl.CERT_REQUIRED
@@ -301,6 +312,7 @@ def main():
             contesto_mtls
         ) as server_mtls:
 
+            # avvio i due server in thread separati
             thread_https = threading.Thread(
                 target=server_https.serve_forever,
                 daemon=True
@@ -324,6 +336,7 @@ def main():
             except KeyboardInterrupt:
                 print("\nArresto dei server...")
             finally:
+                # fermo entrambi i server quando interrompo il programma
                 server_https.shutdown()
                 server_mtls.shutdown()
 

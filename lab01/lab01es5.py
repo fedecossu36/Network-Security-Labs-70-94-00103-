@@ -9,6 +9,7 @@ class OnionServer(ThreadingHTTPServer):
 
     def __init__(self, address, handler):
         super().__init__(address, handler)
+        # preparo lo spazio per il token e il blocco per proteggerlo
         self.last_token = b""
         self.token_lock = Lock()
 
@@ -16,6 +17,7 @@ class OnionServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    # invio il codice e il contenuto della risposta
     def send_response_body(self, status, body):
         self.send_response(status)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -30,6 +32,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response_body(200, b"Onion service is running")
             return
 
+        # restituisco il token salvato
         if path == "/claim":
             with self.server.token_lock:
                 token = self.server.last_token
@@ -39,6 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_response_body(404, b"Not Found")
 
+    # ricevo un nuovo token sul percorso claim
     def do_POST(self):
         path = urlsplit(self.path).path
 
@@ -46,6 +50,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response_body(404, b"Not Found")
             return
 
+        # controllo la lunghezza dichiarata prima di leggere il contenuto
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
@@ -66,12 +71,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response_body(400, b"Incomplete body")
             return
 
+        # salvo il nuovo token evitando accessi contemporanei
         with self.server.token_lock:
             self.server.last_token = token
 
         self.send_response_body(200, b"OK")
 
 
+# avvio il server sulla porta 8090
 if __name__ == "__main__":
     HOST = "0.0.0.0"
     PORT = 8090

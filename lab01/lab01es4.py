@@ -30,6 +30,7 @@ CHIAVE = CARTELLA / "server_h3.key"
 PORTA = 4433
 
 
+# creo la chiave e un certificato autofirmato per il server
 def genera_certificato():
     chiave = rsa.generate_private_key(
         public_exponent=65537,
@@ -85,6 +86,7 @@ def genera_certificato():
     )
 
 
+# scelgo la risposta in base al metodo e al percorso richiesti
 def prepara_risposta(metodo, percorso, protocollo, digest):
     percorso = percorso.split(b"?", 1)[0]
 
@@ -110,6 +112,7 @@ class GestoreHTTPS(BaseHTTPRequestHandler):
         self.send_response(codice)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(corpo)))
+        # segnalo che è disponibile anche http3 sulla porta 4433
         self.send_header("Alt-Svc", 'h3=":4433"')
         self.send_header("Connection", "close")
         self.end_headers()
@@ -129,8 +132,7 @@ class GestoreHTTPS(BaseHTTPRequestHandler):
         self.rispondi(codice, corpo)
 
     def do_POST(self):
-        # Il checker HTTP/3 usa gli stream QUIC.
-        # Questa parte gestisce anche POST via HTTPS classico.
+        # calcolo sha256 sui dati ricevuti tramite https classico
         digest = hashlib.sha256()
 
         try:
@@ -138,6 +140,7 @@ class GestoreHTTPS(BaseHTTPRequestHandler):
                 "Transfer-Encoding", ""
             ).lower()
 
+            # gestisco anche le richieste inviate a blocchi
             if trasferimento:
                 if trasferimento != "chunked":
                     self.rispondi(400, b"")
@@ -198,6 +201,7 @@ class GestoreHTTPS(BaseHTTPRequestHandler):
         self.rispondi(codice, corpo)
 
 
+# proteggo con tls le connessioni ricevute tramite tcp
 class ServerHTTPS(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -220,6 +224,7 @@ class ServerHTTPS(ThreadingHTTPServer):
             raise
 
 
+# gestisco separatamente le richieste dei vari stream quic
 class GestoreHTTP3(QuicConnectionProtocol):
 
     def __init__(self, *args, **kwargs):
@@ -245,8 +250,7 @@ class GestoreHTTP3(QuicConnectionProtocol):
             if isinstance(evento_http, HeadersReceived):
                 stream = evento_http.stream_id
 
-                # I successivi header dello stesso stream
-                # possono essere trailer: non azzero il digest.
+                # evito di azzerare il digest quando arrivano le intestazioni finali
                 if stream not in self.richieste:
                     intestazioni = dict(evento_http.headers)
 
@@ -264,11 +268,13 @@ class GestoreHTTP3(QuicConnectionProtocol):
                 richiesta = self.richieste.get(stream)
 
                 if richiesta is not None:
+                    # aggiorno il calcolo di sha256 man mano che arrivano i dati
                     richiesta["digest"].update(evento_http.data)
 
                     if evento_http.stream_ended:
                         self.completa_richiesta(stream)
 
+    # invio la risposta quando lo stream della richiesta è completo
     def completa_richiesta(self, stream):
         richiesta = self.richieste.pop(stream, None)
 
@@ -318,6 +324,7 @@ async def main():
     contesto.load_cert_chain(str(CERTIFICATO), str(CHIAVE))
     contesto.set_alpn_protocols(["http/1.1"])
 
+    # preparo la configurazione per http3
     configurazione = QuicConfiguration(
         is_client=False,
         alpn_protocols=["h3"],
@@ -329,6 +336,7 @@ async def main():
         str(CHIAVE)
     )
 
+    # avvio https su tcp e http3 su udp usando la stessa porta
     with ServerHTTPS(("0.0.0.0", PORTA), contesto) as server_tcp:
         server_quic = await serve(
             host="0.0.0.0",
@@ -350,6 +358,7 @@ async def main():
         try:
             await asyncio.Future()
         finally:
+            # chiudo entrambi i server quando interrompo il programma
             server_quic.close()
             server_tcp.shutdown()
             thread_tcp.join()
